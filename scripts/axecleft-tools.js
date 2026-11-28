@@ -71,7 +71,7 @@
  *
  * If two modules ship different versions of this file, the newest one wins.
  */
-const AXECLEFT_TOOLS_VERSION = 9.74; // 9.74: help on hover (each toured window's ⋮ menu → Help on hover): the tour steps of the part the mouse rests on, as a pop-up; 9.73: a tour step's content can be a list of texts, so a step reuses the window's own sentences (one translation for both); 9.72: searchable lists take headings (<option data-heading label="Feats">) that divide the list; 9.71: the tours on Foundry v11 too (a Tour button in each window's title bar); 9.7: tours of each tab (Foundry v13+), in Tour Management and each window's ⋮ menu; 9.6: the Tool Suite settings button shows in each module's own settings (they all landed in one); 9.5: dice formulas with a function as the number of dice ("min(@cl,10)d6", D35E's Lightning Bolt) work on Foundry v14; 9.4: Join the Discord and Support on Patreon leave the Tools menu and the module settings for a welcome window at startup (turned off in the Tool Suite settings); 9.3: Support on Patreon and Join the Discord (buttons in each module's settings and in the menu); 9.2: the User Guide opens the wiki in Foundry's language (French, Spanish, Portuguese); 9.1: the User Guide button
+const AXECLEFT_TOOLS_VERSION = 9.75; // 9.75: no "InteractionLayer" deprecation warning at startup on Foundry v13+ (the v11/v12 toolbar layer checks the version first); 9.74: help on hover (each toured window's ⋮ menu → Help on hover): the tour steps of the part the mouse rests on, as a pop-up; 9.73: a tour step's content can be a list of texts, so a step reuses the window's own sentences (one translation for both); 9.72: searchable lists take headings (<option data-heading label="Feats">) that divide the list; 9.71: the tours on Foundry v11 too (a Tour button in each window's title bar); 9.7: tours of each tab (Foundry v13+), in Tour Management and each window's ⋮ menu; 9.6: the Tool Suite settings button shows in each module's own settings (they all landed in one); 9.5: dice formulas with a function as the number of dice ("min(@cl,10)d6", D35E's Lightning Bolt) work on Foundry v14; 9.4: Join the Discord and Support on Patreon leave the Tools menu and the module settings for a welcome window at startup (turned off in the Tool Suite settings); 9.3: Support on Patreon and Join the Discord (buttons in each module's settings and in the menu); 9.2: the User Guide opens the wiki in Foundry's language (French, Spanish, Portuguese); 9.1: the User Guide button
 
 (() => {
   const LAYER = "axecleftTools";
@@ -1531,9 +1531,11 @@ const AXECLEFT_TOOLS_VERSION = 9.74; // 9.74: help on hover (each toured window'
   // Foundry v11/v12: register the toolbar group's own (empty) canvas layer before the canvas is built.
   Hooks.once("init", () => {
     const layers = CONFIG.Canvas?.layers;
-    // Foundry v11 core classes are global names but not properties of globalThis, so use typeof.
-    const Base = typeof InteractionLayer !== "undefined" ? InteractionLayer : null;
+    // Only Foundry v11/v12 need this layer: check the version before touching InteractionLayer, whose global name
+    // logs a deprecation warning on v13+ (it lives at foundry.canvas.layers.InteractionLayer there).
     if (!layers || layers[LAYER] || foundry.utils.isNewerVersion?.(game.version ?? "0", "12.999")) return;
+    // Foundry v11 core classes are global names but not properties of globalThis, so use typeof.
+    const Base = foundry.canvas?.layers?.InteractionLayer ?? (typeof InteractionLayer !== "undefined" ? InteractionLayer : null);
     if (!Base) return console.warn("AxecleftTools | InteractionLayer not found; the toolbar group will use the token layer.");
     class AxecleftToolsLayer extends Base {
       static get layerOptions() { return foundry.utils.mergeObject(super.layerOptions, { name: LAYER, zIndex: 180 }); }

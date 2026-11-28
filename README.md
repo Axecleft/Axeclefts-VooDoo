@@ -48,6 +48,8 @@ On a GM's mobile account the window runs creatures and NPCs:
 - **Roll mode** (the gear button, any phone): who sees the phone's rolls, Foundry's own roll mode for that device.
 
 ## Changelog
+### 1.14.4.8
+- Ships Axecleft's Tools 9.75: no more `InteractionLayer` deprecation warning at Foundry startup. Reported by Gilgalad.
 ### 1.14.4.7
 - **One link installs the whole suite.** Every Axecleft module now recommends all the others (Gemstones, Armory, Curios, Traps, Adventurers and Minions, Hoard Editor, Printable Sheets, VooDoo and the Tools Suite manager), so installing any one of them offers to install the rest.
 - Ships Axecleft's Tools 9.74: **Help on hover**. In a window that has a tour, turn on **Help on hover** in its ⋮ menu and rest the mouse on a part of the window to see that part's tour text.
