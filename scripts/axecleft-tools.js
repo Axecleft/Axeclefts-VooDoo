@@ -30,6 +30,10 @@
  *     position: { width, height } }; async _renderHTML() { return html; } _replaceHTML(html, content) { … } _onRender() { … } }
  *   this.element is the window's HTML element on every version.
  *
+ * Shared custom lists (version 9.77): AxecleftTools.lists.registerList({ module, key, page, cols, … }), .customList(module, key),
+ *   .listRows(module, key), .openPage(module, key): user-made lists kept as tables in the "Axecleft's Treasure Lists" journal and
+ *   saved to Data/axecleft-treasure/treasure-lists.json, which every world on the server loads (see the block "Shared custom lists").
+ *
  * Searchable lists (version 7): AxecleftTools.enhanceDatalists(root) turns every <input list="…"> inside root
  * into a list that scrolls and stays on screen (the browser's own <datalist> popup doesn't scroll in Foundry).
  *
@@ -71,7 +75,7 @@
  *
  * If two modules ship different versions of this file, the newest one wins.
  */
-const AXECLEFT_TOOLS_VERSION = 9.75; // 9.75: no "InteractionLayer" deprecation warning at startup on Foundry v13+ (the v11/v12 toolbar layer checks the version first); 9.74: help on hover (each toured window's ⋮ menu → Help on hover): the tour steps of the part the mouse rests on, as a pop-up; 9.73: a tour step's content can be a list of texts, so a step reuses the window's own sentences (one translation for both); 9.72: searchable lists take headings (<option data-heading label="Feats">) that divide the list; 9.71: the tours on Foundry v11 too (a Tour button in each window's title bar); 9.7: tours of each tab (Foundry v13+), in Tour Management and each window's ⋮ menu; 9.6: the Tool Suite settings button shows in each module's own settings (they all landed in one); 9.5: dice formulas with a function as the number of dice ("min(@cl,10)d6", D35E's Lightning Bolt) work on Foundry v14; 9.4: Join the Discord and Support on Patreon leave the Tools menu and the module settings for a welcome window at startup (turned off in the Tool Suite settings); 9.3: Support on Patreon and Join the Discord (buttons in each module's settings and in the menu); 9.2: the User Guide opens the wiki in Foundry's language (French, Spanish, Portuguese); 9.1: the User Guide button
+const AXECLEFT_TOOLS_VERSION = 9.83; // 9.83: the title-bar menu also on Foundry v14 (more render hooks, buttons found anywhere in the bar, grouped again after late buttons); 9.82: the suite's buttons in a sheet's title bar (ApplicationV1 sheets: D35E's) gathered into one "Axecleft" menu; 9.81: one "Axecleft's Tool Suite" folder in the Compendium sidebar holds every suite compendium (each module's own folder inside, its compendiums directly in it; a subfolder only where a module groups several), the world compendiums the modules make included (Tool Suite settings: on by default); 9.8: AxecleftTools.liveLabel(text, data, from): a label for Foundry to localize (the Actors sidebar's right-click menu), kept in the world's language — Foundry builds that menu before the language files are read, so its entries stayed in English; 9.79: a text a module's own language file lacks is looked up in the suite's main modules first (Armory, Curios, Gemstones, Traps), then the others, so a word another module translates differently ("Reset", "Mind") no longer leaks into shared windows; AxecleftTools.translationClashes() lists English texts that modules translate differently; 9.78: each module's texts are translated from its own language file first (t(text, data, import.meta.url)), so two modules that translate the same English word differently ("Fine": a gem's quality, a creature's size) each keep their own; 9.77: 9.77: the shared custom lists (the "Axecleft's Treasure Lists" journal and its library file) moved here from the Treasure Generator, so every Axecleft module can use them (AxecleftTools.lists); 9.76: 9.76: the welcome window's "Active in this world" list checks each module's published version: its version number turns green when up to date, yellow when an update is out (with the new version next to it, kept on one line); "Take a tour" looks like the other links on Foundry v11; 9.75: no "InteractionLayer" deprecation warning at startup on Foundry v13+ (the v11/v12 toolbar layer checks the version first); 9.74: help on hover (each toured window's ⋮ menu → Help on hover): the tour steps of the part the mouse rests on, as a pop-up; 9.73: a tour step's content can be a list of texts, so a step reuses the window's own sentences (one translation for both); 9.72: searchable lists take headings (<option data-heading label="Feats">) that divide the list; 9.71: the tours on Foundry v11 too (a Tour button in each window's title bar); 9.7: tours of each tab (Foundry v13+), in Tour Management and each window's ⋮ menu; 9.6: the Tool Suite settings button shows in each module's own settings (they all landed in one); 9.5: dice formulas with a function as the number of dice ("min(@cl,10)d6", D35E's Lightning Bolt) work on Foundry v14; 9.4: Join the Discord and Support on Patreon leave the Tools menu and the module settings for a welcome window at startup (turned off in the Tool Suite settings); 9.3: Support on Patreon and Join the Discord (buttons in each module's settings and in the menu); 9.2: the User Guide opens the wiki in Foundry's language (French, Spanish, Portuguese); 9.1: the User Guide button
 
 (() => {
   const LAYER = "axecleftTools";
@@ -85,9 +89,68 @@ const AXECLEFT_TOOLS_VERSION = 9.75; // 9.75: no "InteractionLayer" deprecation 
   const i18n = existing?.i18n ?? { dict: {}, lang: "en", loaded: null, modules: new Set(AXECLEFT_MODULES) };
   i18n.grammar ??= null;
   i18n.words ??= {};
+  i18n.byMod ??= {}; // 9.78: module id → { English: translation } (its own language file)
   const fmt = (s, data) => (data ? String(s).replace(/\{(\w+)\}/g, (m, k) => (data[k] ?? m)) : String(s));
-  /** The text in the world's language (else the English), with {placeholders} filled from data. */
-  const t = (text, data) => fmt(i18n.dict[text] || text, data);
+  /** The module a lookup comes from: a module id, or a script's URL (import.meta.url: …/modules/<id>/…). */
+  const modCache = new Map();
+  const modOf = (from) => {
+    if (!from) return null;
+    const s = String(from);
+    if (!s.includes("/")) return s;
+    let m = modCache.get(s);
+    if (m === undefined) { m = s.match(/\/modules\/([^/?#]+)\//)?.[1] ?? null; modCache.set(s, m); }
+    return m;
+  };
+  /**
+   * The text in the world's language (else the English), with {placeholders} filled from data. from (9.78): the module
+   * asking (its id or import.meta.url): its own language file is used first, then the other Axecleft modules'.
+   */
+  /**
+   * 9.79: lookup order — the asking module's own file, then the suite's main modules (they share the Treasure, Merchant and
+   * Crafting windows, so a shared window reads the same words whichever module's copy of the script runs), then any other
+   * module. Before 9.79 the fallback was whichever module's file loaded last, so a module that translates a word for its own
+   * meaning (Printable Sheets: "Reset" a trap → "Réarmé"; Adventurers and Minions: "Mind" → "Esprit") changed it everywhere.
+   */
+  const t = (text, data, from) => {
+    const m = modOf(from);
+    let v = m ? i18n.byMod[m]?.[text] : undefined;
+    if (!v) for (const id of AXECLEFT_MODULES) { if (id !== m && (v = i18n.byMod[id]?.[text])) break; }
+    return fmt(v || i18n.dict[text] || text, data);
+  };
+  /**
+   * 9.8: a label Foundry localizes itself (a right-click menu entry's name), in the world's language. Foundry builds the
+   * Actors sidebar's menu once, before the language files have been read, and localizes each entry's name as the menu
+   * opens: the entry gets a localization key whose text is set again each time the language loads.
+   */
+  const liveLabels = new Map();
+  const hashText = (s) => { let h = 0; for (const ch of String(s)) h = (Math.imul(31, h) + ch.codePointAt(0)) | 0; return (h >>> 0).toString(36); };
+  const setLiveLabel = (key) => {
+    const tr = globalThis.game?.i18n?.translations, fn = liveLabels.get(key);
+    if (!tr || !fn) return;
+    try { foundry.utils.setProperty(tr, key, fn()); } catch (e) { /* read-only translations */ }
+  };
+  /** liveLabel("English {x}", data, from), or liveLabel(() => text, "a name for it", from) when the text is built from other translations. */
+  const liveLabel = (text, data, from) => {
+    const fn = typeof text === "function" ? text : () => t(text, data, from);
+    const seed = typeof text === "function" ? String(data ?? text) : `${text}|${data ? JSON.stringify(data) : ""}`;
+    const key = `AXECLEFT.live.${(modOf(from) ?? "suite").replace(/[^a-z0-9]+/gi, "_")}.k${hashText(seed)}`;
+    liveLabels.set(key, fn);
+    setLiveLabel(key);
+    return key;
+  };
+  Hooks.on("axecleftLanguageLoaded", () => { for (const k of liveLabels.keys()) setLiveLabel(k); });
+  /** 9.79: English texts that two or more modules translate differently, for translators: [{ text, modules: { id: translation } }]. */
+  const translationClashes = ({ log = true } = {}) => {
+    const by = {};
+    for (const [id, file] of Object.entries(i18n.byMod ?? {})) for (const [en, tr] of Object.entries(file)) (by[en] ??= {})[id] = tr;
+    const out = Object.entries(by).filter(([, m]) => new Set(Object.values(m)).size > 1).map(([text, modules]) => ({ text, modules }))
+      .sort((a, b) => a.text.localeCompare(b.text));
+    if (log) {
+      console.log(`AxecleftTools | ${out.length} English text(s) translated differently by two or more modules (${i18n.lang})`);
+      if (out.length) console.table(out.map((r) => ({ English: r.text, ...r.modules })));
+    }
+    return out;
+  };
   const langChain = (lang) => {
     const l = String(lang ?? "en");
     if (/^en\b/i.test(l)) return [];
@@ -272,7 +335,7 @@ const AXECLEFT_TOOLS_VERSION = 9.75; // 9.75: no "InteractionLayer" deprecation 
 
   async function loadLanguage(lang = globalThis.game?.i18n?.lang) {
     const chain = langChain(lang);
-    const dict = {}, grammarFiles = [], words = {};
+    const dict = {}, grammarFiles = [], words = {}, byMod = {};
     for (const id of i18n.modules) {
       const mod = globalThis.game?.modules?.get(id);
       if (!mod?.active) continue;
@@ -283,7 +346,8 @@ const AXECLEFT_TOOLS_VERSION = 9.75; // 9.75: no "InteractionLayer" deprecation 
         if (!have.includes(code)) continue;
         try {
           const file = await foundry.utils.fetchJsonWithTimeout(`modules/${id}/lang/${code}.json`);
-          for (const [en, tr] of Object.entries(file ?? {})) if (tr && typeof tr === "string" && !en.startsWith("__")) dict[en] = tr;
+          const own = (byMod[id] ??= {});
+          for (const [en, tr] of Object.entries(file ?? {})) if (tr && typeof tr === "string" && !en.startsWith("__")) { dict[en] = tr; own[en] = tr; }
         } catch (e) { console.warn(`AxecleftTools | could not read modules/${id}/lang/${code}.json`, e); }
         // The language's grammar rules (optional file; the modules ship the same one) and its words (each module its own)
         try { grammarFiles.push(await foundry.utils.fetchJsonWithTimeout(`modules/${id}/lang/${code}.grammar.json`)); } catch (e) { /* none */ }
@@ -294,6 +358,7 @@ const AXECLEFT_TOOLS_VERSION = 9.75; // 9.75: no "InteractionLayer" deprecation 
       }
     }
     i18n.dict = dict;
+    i18n.byMod = byMod;
     i18n.grammar = grammarFiles.length ? mergeGrammar(grammarFiles) : null;
     i18n.words = words;
     i18n.lang = chain[0] ?? "en";
@@ -302,14 +367,15 @@ const AXECLEFT_TOOLS_VERSION = 9.75; // 9.75: no "InteractionLayer" deprecation 
       for (const s of game.settings.settings.values()) {
         if (!i18n.modules.has(s.namespace) && s.namespace !== "world") continue;
         s._axEn ??= { name: s.name, hint: s.hint, choices: s.choices ? { ...s.choices } : null };
-        if (s._axEn.name) s.name = t(s._axEn.name);
-        if (s._axEn.hint) s.hint = t(s._axEn.hint);
-        if (s._axEn.choices) s.choices = Object.fromEntries(Object.entries(s._axEn.choices).map(([k, v]) => [k, typeof v === "string" ? t(v) : v]));
+        const ns = s.namespace;
+        if (s._axEn.name) s.name = t(s._axEn.name, null, ns);
+        if (s._axEn.hint) s.hint = t(s._axEn.hint, null, ns);
+        if (s._axEn.choices) s.choices = Object.fromEntries(Object.entries(s._axEn.choices).map(([k, v]) => [k, typeof v === "string" ? t(v, null, ns) : v]));
       }
       for (const m of game.settings.menus?.values?.() ?? []) {
         if (!i18n.modules.has(m.namespace)) continue;
         m._axEn ??= { name: m.name, label: m.label, hint: m.hint };
-        for (const k of ["name", "label", "hint"]) if (m._axEn[k]) m[k] = t(m._axEn[k]);
+        for (const k of ["name", "label", "hint"]) if (m._axEn[k]) m[k] = t(m._axEn[k], null, m.namespace);
       }
     } catch (e) { /* settings not ready */ }
     if (Object.keys(dict).length) console.log(`AxecleftTools | ${Object.keys(dict).length} translated texts loaded (${i18n.lang})`);
@@ -740,8 +806,424 @@ const AXECLEFT_TOOLS_VERSION = 9.75; // 9.75: no "InteractionLayer" deprecation 
     document.head.append(st);
   }
 
+  /* ---------- Shared custom lists: one journal + a library file (version 9.77) ---------- */
+  /*
+   * Moved here from the Treasure Generator's shared file (axecleft-treasure.js 9.997) so that every Axecleft module can
+   * keep user-made lists, not only the treasure modules. The journal, its flags, its pages and the library file stay
+   * exactly as they were ("Axecleft's Treasure Lists", Data/axecleft-treasure/treasure-lists.json), so nothing a GM
+   * already made is lost.
+   *
+   *   AxecleftTools.lists.registerList({ module, key, page, label, cols: [[field, header, input?], ...], intro,
+   *                                      help?, note?, example?, normalize?, format?, builtin?, names?, scopes?, prepare?, order? })
+   *   AxecleftTools.lists.customList(module, key)  // built-in rows minus the switched-off ones, plus the GM's rows
+   *   AxecleftTools.lists.listRows(module, key)    // the GM's rows only
+   *   AxecleftTools.lists.openPage(module, key)    // open the journal at that list's page (GM)
+   *   AxecleftTools.lists.setTitle(module, title)  // the name shown for a list owner that isn't a module
+   * Hook "axecleftLists.changed" (page | null) fires after any change (and "axecleftTreasure.listsChanged", as before).
+   * If an older Treasure Generator file (before 9.998) is running, it still runs the journal: lists registered here are
+   * handed to it, so the two never write the journal at the same time.
+   */
+  const listsApi = (() => {
+    const prev = existing?.lists ?? null;
+    const registry = prev?.registry ?? new Map(); // "module|key" -> spec
+    const titles = prev?.titles ?? new Map();     // list owner -> title
+    const JOURNAL_NAME = "Axecleft's Treasure Lists";
+    const LIBRARY_FILE = "treasure-lists.json";
+    const LEGACY_MOD = "axecleft-gemstones"; // Gemstones 1.14 kept the journal flags and the library in its own layout
+    const J_FLAG = "axecleftLists", P_FLAG = "axecleftList", DISABLED = "disabled", T_FLAG = "axecleftListText";
+    const TEXT_VERSION = 5; // 5 (Tools 9.77): the pages no longer assume the Treasure Generator is there
+    const LIBRARY_HOSTS = ["axecleft-gemstones", "axeclefts-armory", "axeclefts-curios"]; // where the library settings lived before
+    const escL = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    const isActive = (def) => !def?.module || (game.modules.get(def.module)?.active ?? true);
+
+    /** An older Treasure Generator (before 9.998) that runs the journal itself, or null. */
+    const legacy = () => {
+      const h = globalThis.AxecleftTreasure;
+      return h && typeof h.registerList === "function" && !((h.version ?? 0) >= 9.998) ? h : null;
+    };
+    const handed = new Set();
+    const handOver = () => {
+      const h = legacy();
+      if (!h) return null;
+      for (const s of registry.values()) {
+        if (handed.has(s.id) || h.registry?.lists?.has?.(s.id)) continue;
+        handed.add(s.id);
+        try { h.registerList({ ...s, cols: s.cols.map((c) => [c.field, c.header, c.input ?? undefined]) }); } catch (e) { console.warn(`AxecleftTools | could not hand ${s.id} to the Treasure Generator`, e); }
+      }
+      return h;
+    };
+    const treasureTab = () => !!globalThis.AxecleftTreasure?.open;
+
+    function registerList(def) {
+      if (!def?.module || !def?.key || !Array.isArray(def.cols) || def.key === DISABLED || /\|/.test(def.key)) {
+        return console.error("AxecleftTools | lists.registerList() needs module, key (not \"disabled\") and cols", def);
+      }
+      const cols = def.cols.map((c) => (Array.isArray(c) ? { field: c[0], header: c[1], input: c[2] ?? null } : c));
+      if (!cols.some((c) => c.field === "name")) return console.error("AxecleftTools | lists.registerList() needs a \"name\" column", def);
+      registry.set(`${def.module}|${def.key}`, { intro: "", scopes: [], order: 100, ...def, page: def.page ?? def.label ?? def.key, label: def.label ?? def.page ?? def.key, cols, id: `${def.module}|${def.key}` });
+      if (globalThis.game?.ready) handOver();
+      globalThis.AxecleftTreasure?.refresh?.();
+    }
+    const listSpec = (m, k) => (k === DISABLED ? disabledSpec(m) : registry.get(`${m}|${k}`) ?? null);
+    const activeLists = () => [...registry.values()].filter(isActive).sort((a, b) => a.module.localeCompare(b.module) || (a.order ?? 100) - (b.order ?? 100));
+    const listModules = () => [...new Set(activeLists().map((s) => s.module))];
+    const modTitle = (m) => titles.get(m) ?? game.modules.get(m)?.title ?? m;
+    const disableTargets = (m) => [...activeLists().filter((s) => s.module === m).flatMap((s) => [[s.key, s.label], ...(s.scopes ?? [])]), ["any", /*t*/"Any list"]];
+    function disabledSpec(m) {
+      return {
+        module: m, key: DISABLED, id: `${m}|${DISABLED}`, page: t("Disabled Entries ({module})", { module: t(modTitle(m)) }), label: /*t*/"Disabled entry",
+        cols: [{ field: "name", header: /*t*/"Name" }, { field: "list", header: /*t*/"List" }],
+        intro: t("Built-in entries of {module} that should never be used.", { module: escL(t(modTitle(m))) }),
+        help: { name: t("the built-in entry's name, as the module lists it."), list: t("which list it is switched off in: {lists}.", { lists: disableTargets(m).map(([v]) => escL(v)).join(", ") }) },
+        example: { name: "Example entry", list: "any" },
+        normalize: (r) => ({ name: String(r.name).trim(), list: String(r.list ?? "any").trim().toLowerCase() || "any" }),
+      };
+    }
+
+    /* ---- tables <-> rows ---- */
+    const decodeCell = (s) => String(s).replace(/<br\s*\/?>/gi, " ").replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#0?39;|&apos;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+    const headKey = (s) => decodeCell(s).toLowerCase().replace(/[^a-z]/g, "");
+    const rowKey = (r) => `${String(r.name).toLowerCase()}|${r.list ?? ""}`;
+    function normalizeRow(spec, r0) {
+      const name = String(r0?.name ?? "").trim();
+      if (!name) return null;
+      if (spec.normalize) { const r = spec.normalize({ ...r0, name }); return r?.name ? r : null; }
+      const out = { name };
+      for (const c of spec.cols) {
+        if (c.field === "name") continue;
+        const v = r0?.[c.field], ty = c.input?.type;
+        if (ty === "number") { const n = parseFloat(v); out[c.field] = Number.isFinite(n) ? n : Number(c.input.value ?? 0); }
+        else if (ty === "checks") out[c.field] = (Array.isArray(v) ? v : String(v ?? "").split(/[,;]/)).map((x) => String(x).trim()).filter(Boolean);
+        else out[c.field] = Array.isArray(v) ? v : String(v ?? "").trim();
+      }
+      return out;
+    }
+    const cellText = (spec, field, row) => {
+      const own = spec.format?.(field, row);
+      if (own !== undefined && own !== null) return String(own);
+      const v = row[field];
+      if (Array.isArray(v)) return v.join(", ");
+      return /^\s*</.test(String(v ?? "")) ? decodeCell(v) : String(v ?? "");
+    };
+    function parseTable(spec, html) {
+      const table = String(html ?? "").match(/<table[\s\S]*?<\/table>/i)?.[0];
+      if (!table) return [];
+      const rows = [...table.matchAll(/<tr[\s\S]*?<\/tr>/gi)].map((m) => [...m[0].matchAll(/<t([hd])[^>]*>([\s\S]*?)<\/t\1>/gi)].map((c) => c[2]));
+      if (!rows.length) return [];
+      const header = rows[0].map(headKey);
+      const index = spec.cols.map(({ header: h }) => { const i = header.indexOf(headKey(h)); return i >= 0 ? i : header.findIndex((x) => x.startsWith(headKey(h).slice(0, 5))); });
+      return rows.slice(1).map((cells) => {
+        const r = {};
+        spec.cols.forEach(({ field }, j) => { const i = index[j]; r[field] = i >= 0 && cells[i] !== undefined ? decodeCell(cells[i]) : ""; });
+        return normalizeRow(spec, r);
+      }).filter(Boolean);
+    }
+    const noteHtml = (spec) => { try { return typeof spec.note === "function" ? String(spec.note() ?? "") : spec.note ? `<p>${t(spec.note)}</p>` : ""; } catch (e) { return ""; } };
+    const helpText = (spec, field) => (spec.help?.[field] ? decodeCell(t(spec.help[field])) : "");
+    const textStamp = () => `${game.i18n?.lang ?? "en"}|${TEXT_VERSION}`;
+    const headerShown = (h) => { const tr = t(h); return tr !== h ? `<strong>${escL(h)}</strong> (${escL(tr)})` : `<strong>${escL(h)}</strong>`; };
+    function tableHtml(spec, rows) {
+      const head = spec.cols.map((c) => `<th>${escL(c.header)}</th>`).join("");
+      const body = [...rows].sort((a, b) => a.name.localeCompare(b.name)).map((r) => `<tr>${spec.cols.map((c) => `<td>${escL(cellText(spec, c.field, r))}</td>`).join("")}</tr>`).join("");
+      const blank = `<tr>${spec.cols.map(() => "<td></td>").join("")}</tr>`;
+      const help = spec.cols.filter((c) => spec.help?.[c.field]).map((c) => `<li>${headerShown(c.header)}: ${t(spec.help[c.field])}</li>`).join("");
+      let out = `<p>${spec.intro ? t(spec.intro) : ""}</p>${help ? `<ul>${help}</ul>` : ""}${noteHtml(spec)}`
+        + `<p><em>${escL(t("Add a row to the table. Rows without a name are ignored."))}</em></p>`
+        + `<p><strong>${escL(t("Keep the column headings exactly as they are (in English), even in a translated world: the modules find the columns by them."))}</strong></p>`
+        + `<table><thead><tr>${head}</tr></thead><tbody>${body}${blank}</tbody></table>`;
+      if (spec.example) {
+        const ex = normalizeRow(spec, spec.example) ?? spec.example;
+        out += `<h3>${escL(t("Example"))}</h3><p><em>${escL(t("A filled-in row, for reference. This table is never read: add your rows to the table above."))}</em></p>`
+          + `<table><thead><tr>${head}</tr></thead><tbody><tr>${spec.cols.map((c) => `<td>${escL(cellText(spec, c.field, ex))}</td>`).join("")}</tr></tbody></table>`;
+      }
+      return out;
+    }
+    function mergeRows(spec, base = [], extra = []) {
+      const have = new Map(base.map((r) => [rowKey(r), r]));
+      let added = 0;
+      for (const r0 of extra ?? []) { const r = normalizeRow(spec, r0); if (r && !have.has(rowKey(r))) { have.set(rowKey(r), r); added++; } }
+      return { rows: [...have.values()], added };
+    }
+
+    /* ---- the journal ---- */
+    const HOW_TO = () => `<h2>${JOURNAL_NAME}</h2>
+<p>${t("These pages hold <strong>your own additions</strong> to Axecleft's modules ({modules}), plus any built-in entries you want switched off.", { modules: listModules().map((m) => escL(t(modTitle(m)))).join(", ") || escL(t("none active")) })}</p>
+<ul>
+<li>${treasureTab() ? t("Edit the tables on the other pages like any journal table, or use the <strong>Lists</strong> tab of the Treasure Generator (Axecleft's Tools on the left toolbar).") : escL(t("Edit the tables on the other pages like any journal table."))}</li>
+<li>${escL(t("Changes take effect at once."))}</li>
+<li>${t("<strong>Shared library:</strong> every change is also saved to <code>Data/{path}</code> on your Foundry server. Module updates never touch that file, and every world on this Foundry install loads it, so your lists follow you from world to world. Loading only adds missing rows; it never deletes rows from a world.", { path: escL(libraryPath()) })}</li>
+<li>${escL(t("Pages of a module that isn't active are kept as they are."))}</li>
+${treasureTab() ? `<li>${t("To move the lists to a different Foundry install, use <strong>Export</strong> and <strong>Import</strong> on the Lists tab.")}</li>` : ""}
+<li>${escL(t("Keep the column headings in English: they are how the modules read the tables."))}</li>
+</ul>
+<p>${escL(t("Deleting this journal is safe: it is rebuilt from the shared library the next time the world loads."))}</p>`;
+    let suppressSave = 0;
+    const pageId = (p) => p?.flags?.world?.[P_FLAG] ?? null;
+    function findJournal() {
+      const all = game.journal ?? [];
+      return all.find((j) => j.flags?.world?.[J_FLAG]) ?? all.find((j) => j.flags?.[LEGACY_MOD]?.lists) ?? null;
+    }
+    const pageFor = (j, spec) => j?.pages?.find((p) => pageId(p) === spec.id) ?? null;
+    const newPage = (spec, rows, sort) => ({ name: t(spec.page), type: "text", text: { content: tableHtml(spec, rows) }, sort, flags: { world: { [P_FLAG]: spec.id, [T_FLAG]: textStamp() } } });
+    async function refreshTexts(j) {
+      const stamp = textStamp(), updates = [];
+      for (const p of j.pages ?? []) {
+        if (p.flags?.world?.[T_FLAG] === stamp) continue;
+        const id = pageId(p);
+        if (id === "howto") { updates.push({ _id: p.id, name: t("How to Use"), "text.content": HOW_TO(), [`flags.world.${T_FLAG}`]: stamp }); continue; }
+        const [m, k] = String(id ?? "").split("|");
+        const spec = m && k ? listSpec(m, k) : null;
+        if (!spec || !isActive(spec)) continue; // pages of inactive modules stay as they are
+        const html = p.text?.content ?? "", rows = parseTable(spec, html);
+        const table = String(html).match(/<table[\s\S]*?<\/table>/i)?.[0] ?? "";
+        const heads = [...(table.match(/<tr[\s\S]*?<\/tr>/i)?.[0] ?? "").matchAll(/<t([hd])[^>]*>([\s\S]*?)<\/t\1>/gi)].map((c) => headKey(c[2]));
+        if (table && spec.cols.some((c) => !heads.includes(headKey(c.header)))) { console.warn(`AxecleftTools | Lists: "${p.name}" has rows the modules can't read (a column heading changed?); its text was not updated.`); continue; }
+        updates.push({ _id: p.id, name: t(spec.page), "text.content": tableHtml(spec, rows), [`flags.world.${T_FLAG}`]: stamp });
+      }
+      if (updates.length) await j.updateEmbeddedDocuments("JournalEntryPage", updates);
+    }
+    const specsFor = (m) => [...activeLists().filter((s) => s.module === m), disabledSpec(m)];
+    async function migrateJournal(j) {
+      if (j.flags?.world?.[J_FLAG]) return;
+      for (const p of j.pages ?? []) {
+        const old = p.flags?.[LEGACY_MOD]?.list;
+        if (old && !pageId(p)) {
+          const upd = { [`flags.world.${P_FLAG}`]: `${LEGACY_MOD}|${old}` };
+          if (old === DISABLED) upd.name = disabledSpec(LEGACY_MOD).page;
+          await p.update(upd);
+        } else if (!pageId(p) && p.name === "How to Use") await p.update({ [`flags.world.${P_FLAG}`]: "howto", "text.content": HOW_TO() });
+      }
+      await j.update({ [`flags.world.${J_FLAG}`]: true });
+    }
+    async function getJournal({ create = true } = {}) {
+      const h = legacy(); if (h?.lists?.getJournal) return h.lists.getJournal({ create });
+      let j = findJournal();
+      if (!game.user?.isGM) return j;
+      if (!j && !create) return null;
+      suppressSave++;
+      try {
+        if (!j) {
+          const specs = listModules().flatMap(specsFor);
+          return await JournalEntry.create({
+            name: JOURNAL_NAME, ownership: { default: 0 }, flags: { world: { [J_FLAG]: true } },
+            pages: [{ name: t("How to Use"), type: "text", text: { content: HOW_TO() }, sort: 0, flags: { world: { [P_FLAG]: "howto", [T_FLAG]: textStamp() } } },
+              ...specs.map((s, i) => newPage(s, [], (i + 1) * 1000))],
+          });
+        }
+        await migrateJournal(j);
+        const missing = listModules().flatMap(specsFor).filter((s) => !pageFor(j, s));
+        if (missing.length) {
+          const top = Math.max(0, ...(j.pages ?? []).map((p) => p.sort ?? 0));
+          await j.createEmbeddedDocuments("JournalEntryPage", missing.map((s, i) => newPage(s, [], top + (i + 1) * 1000)));
+        }
+        await refreshTexts(j);
+        return j;
+      } finally { suppressSave--; }
+    }
+    function readModule(m, j = findJournal()) {
+      const out = {};
+      for (const s of specsFor(m)) out[s.key] = j ? parseTable(s, pageFor(j, s)?.text?.content ?? "") : [];
+      return out;
+    }
+    const readAll = (j = findJournal()) => Object.fromEntries(listModules().map((m) => [m, readModule(m, j)]));
+    const countRows = (all) => Object.values(all ?? {}).reduce((a, mod) => a + Object.values(mod ?? {}).reduce((b, rows) => b + (rows?.length ?? 0), 0), 0);
+    const changed = (page = null) => { Hooks.callAll("axecleftLists.changed", page); Hooks.callAll("axecleftTreasure.listsChanged"); globalThis.AxecleftTreasure?.refresh?.(); };
+    async function writeLists(all, { save = true } = {}) {
+      const h = legacy(); if (h?.lists?.writeLists) return h.lists.writeLists(all, { save });
+      const j = await getJournal();
+      const current = readAll(j);
+      suppressSave++;
+      try {
+        for (const [m, lists] of Object.entries(all)) {
+          for (const s of specsFor(m)) {
+            if (!lists?.[s.key] || JSON.stringify(current[m]?.[s.key]) === JSON.stringify(lists[s.key])) continue;
+            const page = pageFor(j, s), content = tableHtml(s, lists[s.key]);
+            if (page) await page.update({ name: t(s.page), "text.content": content, [`flags.world.${T_FLAG}`]: textStamp() });
+            else await j.createEmbeddedDocuments("JournalEntryPage", [newPage(s, lists[s.key])]);
+          }
+        }
+      } finally { suppressSave--; }
+      changed();
+      if (save && librarySync() === "auto") await saveLibrary();
+    }
+    async function addRow(m, k, row) {
+      const h = legacy(); if (h?.lists?.addRow) { handOver(); return h.lists.addRow(m, k, row); }
+      const spec = listSpec(m, k);
+      if (!spec) throw new Error(t("There is no list \"{list}\" for {module}.", { list: k, module: m }));
+      const r = normalizeRow(spec, row);
+      if (!r) throw new Error(t("It needs a name."));
+      const lists = readModule(m, await getJournal());
+      lists[k] = lists[k].filter((x) => rowKey(x) !== rowKey(r)).concat(r);
+      await writeLists({ [m]: lists });
+      return r;
+    }
+    async function removeRow(m, k, name, list = undefined) {
+      const h = legacy(); if (h?.lists?.removeRow) return h.lists.removeRow(m, k, name, list);
+      const lists = readModule(m, await getJournal());
+      const key = rowKey({ name, list });
+      const before = lists[k]?.length ?? 0;
+      lists[k] = (lists[k] ?? []).filter((x) => rowKey(x) !== key);
+      if (lists[k].length !== before) await writeLists({ [m]: lists });
+      return before - lists[k].length;
+    }
+    const listRows = (m, k) => { const h = handOver(); return h ? h.listRows(m, k) : readModule(m)[k] ?? []; };
+    const disabledEntries = (m) => { const h = handOver(); return h ? h.disabledEntries(m) : readModule(m)[DISABLED] ?? []; };
+    function customList(m, k) {
+      const h = handOver(); if (h) return h.customList(m, k);
+      const spec = listSpec(m, k);
+      if (!spec) return [];
+      const mod = readModule(m);
+      const off = new Set((mod[DISABLED] ?? []).map((d) => `${d.list}|${String(d.name).toLowerCase()}`));
+      const on = (r) => !off.has(`${k}|${String(r.name).toLowerCase()}`) && !off.has(`any|${String(r.name).toLowerCase()}`) && !(r.scope && off.has(`${r.scope}|${String(r.name).toLowerCase()}`));
+      let builtin = [];
+      try { builtin = (typeof spec.builtin === "function" ? spec.builtin() : spec.builtin) ?? []; } catch (e) { console.warn(`AxecleftTools | ${spec.id} builtin failed`, e); }
+      const own = mod[k] ?? [];
+      const mine = new Set(own.map((r) => String(r.name).toLowerCase()));
+      return [...builtin.filter((r) => on(r) && !mine.has(String(r.name).toLowerCase())).map((r) => ({ ...r, source: r.source ?? "builtin" })), ...own.map((r) => ({ ...r, source: "custom" }))];
+    }
+    /** Open the journal (GM), at a list's page when given. */
+    async function openPage(m = null, k = null) {
+      const j = await getJournal();
+      if (!j) return ui.notifications.warn(t("Only a GM can open the lists journal."));
+      const spec = m && k ? listSpec(m, k) : null;
+      const page = spec ? pageFor(j, spec) : null;
+      return j.sheet.render(true, page ? { pageId: page.id } : {});
+    }
+
+    /* ---- the shared library file ---- */
+    let libNs = prev?._libNs?.() ?? null;
+    function registerLibrarySettings() {
+      if (libNs) return;
+      const known = [...LIBRARY_HOSTS, ...i18n.modules];
+      const ns0 = known.find((m) => game.modules.get(m)?.active);
+      for (const ns of [ns0, "world"].filter(Boolean)) {
+        try {
+          const reg = (k, o) => { if (!game.settings.settings?.has?.(`${ns}.${k}`)) game.settings.register(ns, k, { scope: "world", config: true, ...o }); };
+          reg("librarySync", { name: /*t*/"Shared treasure lists library", hint: /*t*/"Automatic: your Treasure Lists (custom gems, art objects, materials, curses, price corrections and so on, for every Axecleft module) are saved to a file in the Foundry Data folder whenever you change them, and every world loads them at start-up, so they survive module updates and follow you between worlds. Manual: only when you press Save / Load on the Treasure Generator's Lists tab.", type: String, default: "auto", choices: { auto: /*t*/"Automatic", manual: /*t*/"Manual" } });
+          reg("libraryFolder", { name: /*t*/"Shared library folder", hint: /*t*/"Folder inside your Foundry Data folder that holds treasure-lists.json.", type: String, default: "axecleft-treasure" });
+          libNs = ns;
+          return;
+        } catch (e) { console.warn(`AxecleftTools | could not register the library settings under "${ns}"`, e); }
+      }
+    }
+    const libSetting = (k, d) => { try { return libNs ? game.settings.get(libNs, k) ?? d : d; } catch (e) { return d; } };
+    const librarySync = () => { const h = legacy(); return h?.lists?.librarySync ? h.lists.librarySync() : libSetting("librarySync", "auto"); };
+    const libraryFolder = () => String(libSetting("libraryFolder", "") || "axecleft-treasure").replace(/^\/+|\/+$/g, "");
+    const libraryPath = () => { const h = legacy(); return h?.lists?.libraryPath ? h.lists.libraryPath() : `${libraryFolder()}/${LIBRARY_FILE}`; };
+    const FPi = () => foundry.applications?.apps?.FilePicker?.implementation ?? (typeof FilePicker !== "undefined" ? FilePicker : globalThis.FilePicker);
+    const fileSource = () => (typeof ForgeVTT !== "undefined" && ForgeVTT?.usingTheForge ? "forgevtt" : "data");
+    function fileModules(data) {
+      if (!data || typeof data !== "object") return null;
+      if (data.modules && typeof data.modules === "object") return data.modules;
+      if (data.lists && typeof data.lists === "object") return { [data.module || LEGACY_MOD]: data.lists };
+      if (["gems", "objects", "materials", "embellishments"].some((k) => Array.isArray(data[k]))) return { [LEGACY_MOD]: data };
+      return null;
+    }
+    let libFormat = null;
+    async function readLibrary() {
+      try {
+        const res = await FPi().browse(fileSource(), libraryFolder());
+        const url = res?.files?.find((f) => decodeURIComponent(f).endsWith(`/${LIBRARY_FILE}`));
+        if (!url) return null;
+        const r = await fetch(`${url}${url.includes("?") ? "&" : "?"}t=${Date.now()}`, { cache: "no-store" });
+        if (!r.ok) return null;
+        const data = await r.json();
+        libFormat = data?.format === 2 ? 2 : 1;
+        return fileModules(data);
+      } catch (err) { return null; }
+    }
+    async function saveLibrary() {
+      const h = legacy(); if (h?.lists?.saveLibrary) return h.lists.saveLibrary();
+      if (!game.user?.isGM) return false;
+      const modules = { ...((await readLibrary()) ?? {}), ...readAll() };
+      const versions = Object.fromEntries(Object.keys(modules).map((m) => [m, game.modules.get(m)?.version ?? null]));
+      const data = { format: 2, saved: new Date().toISOString(), world: game.world?.id, versions, modules };
+      if (modules[LEGACY_MOD]) Object.assign(data, { module: LEGACY_MOD, lists: modules[LEGACY_MOD] });
+      const file = new File([JSON.stringify(data, null, 1)], LIBRARY_FILE, { type: "application/json" });
+      try {
+        try { await FPi().createDirectory(fileSource(), libraryFolder(), {}); } catch (e) { /* already exists */ }
+        await FPi().upload(fileSource(), libraryFolder(), file, {}, { notify: false });
+        return true;
+      } catch (err) {
+        console.warn("AxecleftTools | could not save the shared lists library", err);
+        ui.notifications.warn(t("Treasure Lists: could not save the shared library ({error}). Your lists are still saved in this world.", { error: err.message }));
+        return false;
+      }
+    }
+    async function mergeIn(modules, { save = false } = {}) {
+      const j = await getJournal();
+      const all = readAll(j);
+      let added = 0;
+      for (const m of Object.keys(all)) {
+        for (const s of specsFor(m)) {
+          const res = mergeRows(s, all[m][s.key], modules?.[m]?.[s.key]);
+          all[m][s.key] = res.rows; added += res.added;
+        }
+      }
+      if (added) await writeLists(all, { save });
+      return added;
+    }
+    async function loadLibrary({ notify = true } = {}) {
+      const h = legacy(); if (h?.lists?.loadLibrary) return h.lists.loadLibrary({ notify });
+      const lib = await readLibrary();
+      if (!lib) { if (notify) ui.notifications.info(t("No shared treasure library yet. It is created the first time you save a list.")); return 0; }
+      const added = await mergeIn(lib);
+      if (notify) ui.notifications.info(added ? t(added === 1 ? "Treasure Lists: added {n} entry from the shared library." : "Treasure Lists: added {n} entries from the shared library.", { n: added }) : t("Treasure Lists: this world already has everything in the shared library."));
+      return added;
+    }
+    function exportLists() {
+      const data = { format: 2, saved: new Date().toISOString(), modules: readAll() };
+      const save = foundry.utils.saveDataToFile ?? globalThis.saveDataToFile;
+      save(JSON.stringify(data, null, 1), "application/json", "axecleft-treasure-lists.json");
+    }
+    async function importLists(file) {
+      const modules = fileModules(JSON.parse(await file.text()));
+      if (!modules) throw new Error(t("That file has no treasure lists in it."));
+      return mergeIn(modules, { save: true });
+    }
+    async function startLists() {
+      if (handOver() || !game.user?.isGM || !registry.size) return;
+      await getJournal();
+      if (librarySync() !== "auto") return;
+      const lib = await readLibrary();
+      if (lib) {
+        const added = await mergeIn(lib);
+        if (added) ui.notifications.info(t(added === 1 ? "Treasure Lists: loaded {n} custom entry from the shared library." : "Treasure Lists: loaded {n} custom entries from the shared library.", { n: added }));
+      }
+      const all = readAll();
+      const lacks = Object.entries(all).some(([m, lists]) => specsFor(m).some((s) => {
+        const have = new Set((lib?.[m]?.[s.key] ?? []).map((r) => normalizeRow(s, r)).filter(Boolean).map(rowKey));
+        return (lists[s.key] ?? []).some((r) => !have.has(rowKey(r)));
+      }));
+      if (lacks || (lib && libFormat !== 2 && countRows(all))) await saveLibrary();
+    }
+    let saveTimer = null;
+    function onListPage(page, userId) {
+      if (legacy()) return;
+      const j = page?.parent;
+      if (!j || !(j.flags?.world?.[J_FLAG] || j.flags?.[LEGACY_MOD]?.lists)) return;
+      changed(page);
+      if (suppressSave || userId !== game.user?.id || !game.user?.isGM || librarySync() !== "auto") return;
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => saveLibrary(), 1500);
+    }
+
+    return {
+      registry, titles, JOURNAL_NAME, DISABLED, _libNs: () => libNs,
+      registerList, listSpec, activeLists, listModules, modTitle, disabledSpec, disableTargets,
+      setTitle(m, title) { if (m) titles.set(m, title); },
+      customList, listRows, disabledEntries, openPage,
+      getJournal, findJournal, readAll, readModule, addRow, removeRow, writeLists, saveLibrary, loadLibrary, readLibrary, exportLists, importLists,
+      libraryPath, librarySync, parseTable, tableHtml, normalizeRow, mergeRows, fileModules, noteHtml, helpText, decodeCell,
+      registerLibrarySettings, _start: startLists, _onPage: onListPage, legacy,
+    };
+  })();
+
   const api = {
     version: AXECLEFT_TOOLS_VERSION,
+    /** Shared custom lists (version 9.77): the lists journal and its library file. */
+    lists: listsApi,
     tools,
     /** Foundry v11 to v14 (version 9): DialogV2 (wait / confirm / prompt), a window class, chat-card rendering. */
     DialogV2: DialogShim, AppV2: AppV2Base, onChatRender, isV11: !V13,
@@ -753,7 +1235,7 @@ const AXECLEFT_TOOLS_VERSION = 9.75; // 9.75: no "InteractionLayer" deprecation 
     },
     enhanceDatalists,
     englishNames, enName, enIndex, classEn, enNorm, askEnglishName,
-    i18n, t, fmt, loadLanguage, langChain, compose, word, parseWord, GRAMMAR_EN,
+    i18n, t, fmt, loadLanguage, langChain, compose, word, parseWord, GRAMMAR_EN, translationClashes, liveLabel,
     /** Add a module whose lang/ files are read (Axecleft's own modules are known already). */
     registerLanguageModule(id) { if (id) i18n.modules.add(id); },
     registerEnglishNames(module, names) { englishNames.set(module, [...new Set((names ?? []).filter(Boolean))]); },
@@ -815,13 +1297,13 @@ const AXECLEFT_TOOLS_VERSION = 9.75; // 9.75: no "InteractionLayer" deprecation 
         buttons: list.map((t) => ({
           action: `${t.module}.${t.name}`,
           icon: t.icon,
-          label: t.moduleTitle === "" ? api.t(t.title) : `${api.t(t.title)} — ${t.moduleTitle ? api.t(t.moduleTitle) : moduleTitle(t.module)}`,
+          label: t.moduleTitle === "" ? api.t(t.title, null, t.module) : `${api.t(t.title, null, t.module)} — ${t.moduleTitle ? api.t(t.moduleTitle, null, t.module) : moduleTitle(t.module)}`,
         })),
       });
       const tool = choice && tools.get(choice);
       if (tool) {
         try { await tool.onClick(); }
-        catch (err) { console.error(`AxecleftTools | ${choice} failed`, err); ui.notifications.error(api.t("{tool} failed: {error}", { tool: api.t(tool.title), error: err.message })); }
+        catch (err) { console.error(`AxecleftTools | ${choice} failed`, err); ui.notifications.error(api.t("{tool} failed: {error}", { tool: api.t(tool.title, null, tool.module), error: err.message })); }
       }
     },
 
@@ -836,9 +1318,9 @@ const AXECLEFT_TOOLS_VERSION = 9.75; // 9.75: no "InteractionLayer" deprecation 
       const select = { name: "select", title: t("Select Tokens"), icon: "fas fa-expand", button: false };
       const run = (t) => async () => {
         try { await t.onClick(); }
-        catch (err) { console.error(`AxecleftTools | ${t.module}.${t.name} failed`, err); ui.notifications.error(api.t("{tool} failed: {error}", { tool: api.t(t.title), error: err.message })); }
+        catch (err) { console.error(`AxecleftTools | ${t.module}.${t.name} failed`, err); ui.notifications.error(api.t("{tool} failed: {error}", { tool: api.t(t.title, null, t.module), error: err.message })); }
       };
-      const buttons = list.map((t) => ({ name: `${t.module}--${t.name}`, title: t.hint ? `${api.t(t.title)}: ${api.t(t.hint)}` : api.t(t.title), icon: t.icon, button: true, visible: true, run: run(t) }));
+      const buttons = list.map((t) => ({ name: `${t.module}--${t.name}`, title: t.hint ? `${api.t(t.title, null, t.module)}: ${api.t(t.hint, null, t.module)}` : api.t(t.title, null, t.module), icon: t.icon, button: true, visible: true, run: run(t) }));
 
       if (Array.isArray(controls)) {
         // Foundry v11/v12: array of groups, array of tools. The group needs its own
@@ -859,6 +1341,18 @@ const AXECLEFT_TOOLS_VERSION = 9.75; // 9.75: no "InteractionLayer" deprecation 
   };
 
   globalThis.AxecleftTools = api;
+
+  // Shared lists (9.77): hooks added once, by the first copy that has them; they always call the newest copy.
+  if (!globalThis.__axecleftListsHooks) {
+    globalThis.__axecleftListsHooks = true;
+    Hooks.once("init", () => globalThis.AxecleftTools?.lists?.registerLibrarySettings?.());
+    Hooks.once("ready", async () => {
+      try { await globalThis.AxecleftTools?.lists?._start?.(); } catch (err) { console.error("AxecleftTools | Lists start-up failed", err); }
+    });
+    for (const h of ["createJournalEntryPage", "updateJournalEntryPage", "deleteJournalEntryPage"]) {
+      Hooks.on(h, (page, ...rest) => globalThis.AxecleftTools?.lists?._onPage?.(page, rest[rest.length - 1]));
+    }
+  }
 
   // The Tool Suite's user guide (9.1): the last button of the menu, for GMs and players.
   // 9.2: it opens the wiki in Foundry's language when the wiki has that translation, else in English.
@@ -896,12 +1390,58 @@ const AXECLEFT_TOOLS_VERSION = 9.75; // 9.75: no "InteractionLayer" deprecation 
    * Axecleft modules are active.
    */
   const WELCOME_WORLD = "axecleftToolsWelcome", WELCOME_MINE = "axecleftToolsWelcomeMine";
+  const PACK_FOLDERS = "suitePackFolders", PACK_LAYOUT = "suitePackLayout", PACK_LAYOUT_VERSION = 1; // 9.81
   let welcomeNs = null;
   const welcomeGet = (k, d = true) => { try { return game.settings.get(welcomeNs ?? "world", k); } catch (e) { return d; } };
   const welcomeSet = async (k, v) => { try { await game.settings.set(welcomeNs ?? "world", k, v); } catch (e) { console.warn("AxecleftTools | welcome setting", e); } };
-  /** The active Axecleft modules: [{ title, version }]. */
+  /** The active Axecleft modules: [{ id, title, version, manifest }]. */
   const suiteModules = () => [...i18n.modules].map((id) => game.modules.get(id)).filter((m) => m?.active)
-    .map((m) => ({ title: m.title ?? m.id, version: m.version ?? "" })).sort((x, y) => x.title.localeCompare(y.title));
+    .map((m) => ({ id: m.id, title: m.title ?? m.id, version: m.version ?? "", manifest: m.manifest ?? "" })).sort((x, y) => x.title.localeCompare(y.title));
+  /*
+   * 9.76: the newest published version of a module, read from the manifest URL of the installed copy (so a v11 build
+   * checks its own "-v11" repository), else GitHub's latest release. Kept for an hour in this browser; null when
+   * offline or not found.
+   */
+  const LATEST_KEY = "axecleftTools.latestVersions";
+  const latestVersion = async (url) => {
+    if (!url) return null;
+    let cache = {};
+    try { cache = JSON.parse(localStorage.getItem(LATEST_KEY) ?? "{}") || {}; } catch (e) { cache = {}; }
+    const hit = cache[url];
+    if (hit?.version && Date.now() - (hit.time ?? 0) < 3600e3) return hit.version;
+    const get = async (u, opts = {}) => {
+      const ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
+      const timer = ctl ? setTimeout(() => ctl.abort(), 8000) : null;
+      try { const res = await fetch(u, { ...opts, signal: ctl?.signal }); return res.ok ? await res.json() : null; }
+      catch (e) { return null; } finally { if (timer) clearTimeout(timer); }
+    };
+    let version = (await get(url, { cache: "no-store" }))?.version ?? null;
+    if (!version) {
+      const gh = String(url).match(/github(?:usercontent)?\.com\/([^/]+)\/([^/#?]+)/i);
+      if (gh) version = String((await get(`https://api.github.com/repos/${gh[1]}/${gh[2].replace(/\.git$/i, "")}/releases/latest`, { headers: { Accept: "application/vnd.github+json" } }))?.tag_name ?? "").replace(/^v/i, "") || null;
+    }
+    if (!version) return null;
+    try { // read again: the other modules' checks may have written theirs meanwhile
+      const now = JSON.parse(localStorage.getItem(LATEST_KEY) ?? "{}") || {};
+      now[url] = { version: String(version), time: Date.now() };
+      localStorage.setItem(LATEST_KEY, JSON.stringify(now));
+    } catch (e) { /* private window: no cache */ }
+    return String(version);
+  };
+  /** Colour each module's version number in the welcome window's list: green when up to date, yellow when a newer version is out. */
+  const markModuleVersions = (root) => {
+    for (const li of root?.querySelectorAll?.("li[data-axecleft-mod]") ?? []) {
+      const mod = game.modules.get(li.dataset.axecleftMod);
+      if (!mod) continue;
+      latestVersion(mod.manifest).then((latest) => {
+        if (!latest || !li.isConnected) return;
+        const newer = foundry.utils.isNewerVersion(latest, mod.version ?? "0");
+        li.classList.add(newer ? "axecleft-mod-update" : "axecleft-mod-current");
+        li.title = newer ? t("Update available: {version}", { version: latest }) : t("Up to date");
+        if (newer) li.querySelector("small")?.append(` \u2192 ${latest}`);
+      });
+    }
+  };
   const linkButton = (href, icon, label, hint) => `<a class="axecleft-welcome-link" href="${escH(href)}" target="_blank" rel="noopener"><i class="${icon}"></i><span><strong>${escH(label)}</strong><small>${escH(hint)}</small></span></a>`;
   const welcomeLinks = () => `<div class="axecleft-welcome-links">
       ${linkButton(DISCORD_URL, "fab fa-discord", t("Join the Discord"), t("Help, news, ideas and early looks at what comes next."))}
@@ -953,10 +1493,14 @@ const AXECLEFT_TOOLS_VERSION = 9.75; // 9.75: no "InteractionLayer" deprecation 
       .axecleft-welcome-link { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--color-border-light-tertiary, #7a7971); border-radius: 6px; text-decoration: none; }
       .axecleft-welcome-link:hover { box-shadow: 0 0 6px var(--color-shadow-primary, #ff6400); }
       button.axecleft-welcome-link { width: 100%; height: auto; background: none; font: inherit; color: inherit; text-align: left; line-height: normal; justify-content: flex-start; cursor: pointer; }
+      .axecleft-welcome-links button.axecleft-welcome-link { background: none !important; background-image: none !important; border: 1px solid var(--color-border-light-tertiary, #7a7971) !important; border-radius: 6px !important; margin: 0; }
       .axecleft-welcome-link i { font-size: 1.6em; width: 1.4em; text-align: center; }
       .axecleft-welcome-link span { display: flex; flex-direction: column; }
       .axecleft-welcome-link small { opacity: 0.8; }
       .axecleft-welcome-mods { margin: 4px 0 8px; padding-left: 18px; columns: 2; font-size: 0.9em; }
+      .axecleft-welcome-mods small { white-space: nowrap; }
+      .axecleft-welcome-mods .axecleft-mod-current small { color: #4caf50; font-weight: bold; }
+      .axecleft-welcome-mods .axecleft-mod-update small { color: #e0a800; font-weight: bold; }
       .axecleft-welcome-check { display: flex; align-items: center; gap: 6px; margin: 4px 0; }`;
     document.head.append(st);
   };
@@ -969,7 +1513,7 @@ const AXECLEFT_TOOLS_VERSION = 9.75; // 9.75: no "InteractionLayer" deprecation 
     const mods = suiteModules();
     const content = `<p>${escH(t("Thanks for using Axecleft's Tool Suite! Come and say hello, ask for help or suggest an idea on Discord; Patreon keeps the modules free."))}</p>
       ${welcomeLinks()}
-      ${mods.length ? `<p class="hint">${escH(t("Active in this world:"))}</p><ul class="axecleft-welcome-mods">${mods.map((m) => `<li>${escH(m.title)} <small>${escH(m.version)}</small></li>`).join("")}</ul>` : ""}
+      ${mods.length ? `<p class="hint">${escH(t("Active in this world:"))}</p><ul class="axecleft-welcome-mods">${mods.map((m) => `<li data-axecleft-mod="${escH(m.id)}"><span class="axecleft-mod-name">${escH(m.title)}</span> <small>${escH(m.version)}</small></li>`).join("")}</ul>` : ""}
       <label class="axecleft-welcome-check"><input type="checkbox" name="welcomeMine" ${welcomeGet(WELCOME_MINE) ? "checked" : ""}> ${escH(t("Show this when Foundry starts"))}</label>
       <p class="hint">${escH(t("You can change this later: Configure Settings → any Axecleft module → Axecleft's Tool Suite."))}</p>`;
     await DialogShim.wait({
@@ -978,6 +1522,7 @@ const AXECLEFT_TOOLS_VERSION = 9.75; // 9.75: no "InteractionLayer" deprecation 
       render: (ev, dlg) => {
         const el = dlg?.element?.querySelector ? dlg.element : dlg?.element?.[0];
         el?.querySelector?.("input[name='welcomeMine']")?.addEventListener("change", (e) => welcomeSet(WELCOME_MINE, !!e.currentTarget.checked));
+        markModuleVersions(el);
       },
     });
   };
@@ -990,18 +1535,24 @@ const AXECLEFT_TOOLS_VERSION = 9.75; // 9.75: no "InteractionLayer" deprecation 
       <label class="axecleft-welcome-check"><input type="checkbox" name="welcomeWorld" ${welcomeGet(WELCOME_WORLD) ? "checked" : ""} ${gm ? "" : "disabled"}> ${escH(t("Show the welcome window when Foundry starts (everyone in this world)"))}</label>
       <label class="axecleft-welcome-check"><input type="checkbox" name="welcomeMine" ${welcomeGet(WELCOME_MINE) ? "checked" : ""}> ${escH(t("Show it to me"))}</label>
       <p class="hint">${escH(t("The welcome window has the links to the Tool Suite's Discord, Patreon and User Guide."))}</p>
+      ${gm ? `<label class="axecleft-welcome-check"><input type="checkbox" name="packFolders" ${welcomeGet(PACK_FOLDERS) ? "checked" : ""}> ${escH(t("Keep the suite's compendiums in one \"Axecleft's Tool Suite\" folder"))}</label>
+      <p class="hint">${escH(t("Each module gets a folder inside it, with its compendiums directly in it. A compendium you move out of it yourself stays where you put it."))}</p>` : ""}
       ${welcomeLinks()}`;
     const res = await DialogShim.wait({
       window: { title: t("Axecleft's Tool Suite"), icon: "fas fa-toolbox" }, position: { width: 460 }, content,
       buttons: [
         { action: "save", label: t("Save"), icon: "fas fa-floppy-disk", default: true, callback: (ev, btn) => {
           const f = btn.form?.elements ?? {};
-          return { world: !!f.welcomeWorld?.checked, mine: !!f.welcomeMine?.checked };
+          return { world: !!f.welcomeWorld?.checked, mine: !!f.welcomeMine?.checked, packs: f.packFolders ? !!f.packFolders.checked : null };
         } },
         { action: "show", label: t("Show the welcome window"), icon: "fas fa-door-open" },
       ],
     });
     if (res && typeof res === "object") {
+      if (gm && res.packs !== null && res.packs !== welcomeGet(PACK_FOLDERS)) {
+        await welcomeSet(PACK_FOLDERS, res.packs);
+        if (res.packs) await api.tidyCompendiumFolders({ full: true });
+      }
       if (gm && res.world !== welcomeGet(WELCOME_WORLD)) await welcomeSet(WELCOME_WORLD, res.world);
       if (res.mine !== welcomeGet(WELCOME_MINE)) await welcomeSet(WELCOME_MINE, res.mine);
     } else if (res === "show") api.showWelcome();
@@ -1013,6 +1564,8 @@ const AXECLEFT_TOOLS_VERSION = 9.75; // 9.75: no "InteractionLayer" deprecation 
       try {
         if (!game.settings.settings?.has?.(`${ns}.${WELCOME_WORLD}`)) game.settings.register(ns, WELCOME_WORLD, { scope: "world", config: false, type: Boolean, default: true });
         if (!game.settings.settings?.has?.(`${ns}.${WELCOME_MINE}`)) game.settings.register(ns, WELCOME_MINE, { scope: "client", config: false, type: Boolean, default: true });
+        if (!game.settings.settings?.has?.(`${ns}.${PACK_FOLDERS}`)) game.settings.register(ns, PACK_FOLDERS, { scope: "world", config: false, type: Boolean, default: true });
+        if (!game.settings.settings?.has?.(`${ns}.${PACK_LAYOUT}`)) game.settings.register(ns, PACK_LAYOUT, { scope: "world", config: false, type: Number, default: 0 });
         welcomeNs = ns;
         break;
       } catch (e) { console.warn(`AxecleftTools | could not register the welcome settings under "${ns}"`, e); }
@@ -1030,6 +1583,178 @@ const AXECLEFT_TOOLS_VERSION = 9.75; // 9.75: no "InteractionLayer" deprecation 
       catch (err) { console.warn(`AxecleftTools | Couldn't add the Tool Suite button to ${id}'s settings`, err); }
     }
   };
+  /*
+   * 9.82: the suite's buttons in the title bar of old-style windows (ApplicationV1: D35E's actor and item sheets on v11
+   * and v14) gathered into one "Axecleft" menu, so they don't crowd the bar. (ApplicationV2 windows already put module
+   * buttons in their ⋮ menu.) A button is the suite's by its class (axecleft-…, axe-…, aam2-…, mojo-…, curios-…,
+   * armory-…, gem…-, traps-…, voodoo-…, hoard…-, sendings-…); with only one of them, it stays as it is. The buttons
+   * themselves stay in the bar, hidden: the menu clicks them, so every module keeps its own button and action.
+   */
+  if (!globalThis.__axecleftHeaderMenu) {
+    globalThis.__axecleftHeaderMenu = true;
+    const SUITE_BTN = /^(axecleft|axe|aam2|mojo|curios|armory|gems?|gemstones|traps|voodoo|hoards?|sendings)-/i;
+    const isSuite = (a) => [...a.classList].some((c) => SUITE_BTN.test(c) && c !== "axecleft-suite-menu");
+    let open = null;
+    const close = () => { open?.remove(); open = null; document.removeEventListener("pointerdown", outside, true); };
+    const outside = (ev) => { if (open && !open.contains(ev.target)) close(); };
+    const showMenu = (btn, items) => {
+      if (open) return close();
+      const r = btn.getBoundingClientRect();
+      const m = document.createElement("div");
+      m.className = "axecleft-suite-dropdown";
+      m.style.cssText = `position:fixed;top:${Math.round(r.bottom + 2)}px;left:${Math.round(r.left)}px;z-index:10000;min-width:180px;`
+        + "background:var(--color-bg-option, #1e1e1e);color:var(--color-text-light-highlight, #f0f0e0);border:1px solid var(--color-border-dark, #000);"
+        + "border-radius:4px;box-shadow:0 2px 8px #000a;padding:3px 0;font-size:13px;";
+      for (const orig of items) {
+        const it = document.createElement("div");
+        it.style.cssText = "padding:4px 10px;cursor:pointer;white-space:nowrap;display:flex;gap:8px;align-items:center;";
+        const icon = orig.querySelector("i")?.className ?? "fas fa-circle";
+        it.innerHTML = `<i class="${icon}" style="width:16px;text-align:center"></i><span></span>`;
+        it.querySelector("span").textContent = orig.textContent.trim() || orig.title || "";
+        it.addEventListener("mouseenter", () => { it.style.background = "var(--color-hover-bg, #ffffff22)"; });
+        it.addEventListener("mouseleave", () => { it.style.background = ""; });
+        it.addEventListener("click", (ev) => { ev.preventDefault(); close(); orig.click(); });
+        m.append(it);
+      }
+      document.body.append(m);
+      // keep it on screen
+      const mr = m.getBoundingClientRect();
+      if (mr.right > window.innerWidth - 4) m.style.left = `${Math.max(4, window.innerWidth - mr.width - 4)}px`;
+      open = m;
+      setTimeout(() => document.addEventListener("pointerdown", outside, true), 0);
+    };
+    const buttonsOf = (header) => [...header.querySelectorAll(".header-button, .header-control, a.control, button.control")]
+      .filter((a) => !a.classList.contains("axecleft-suite-menu") && !a.closest(".axecleft-suite-menu"));
+    const group = (app, html) => {
+      try {
+        const root = app?.element?.[0] ?? (app?.element instanceof HTMLElement ? app.element : null)
+          ?? (html?.[0] ?? html)?.closest?.(".app, .application, .window-app");
+        const header = root?.querySelector?.(".window-header");
+        if (!header) return;
+        const mine = buttonsOf(header).filter(isSuite);
+        let menu = header.querySelector(".axecleft-suite-menu");
+        if (mine.length < 2 && !menu) return;
+        if (!menu) {
+          menu = document.createElement("a");
+          menu.className = "header-button control axecleft-suite-menu";
+          menu.title = globalThis.AxecleftTools?.t?.(/*t*/"Axecleft's Tool Suite") ?? "Axecleft's Tool Suite";
+          menu.innerHTML = `<i class="fas fa-toolbox"></i> ${escH(globalThis.AxecleftTools?.t?.(/*t*/"Axecleft") ?? "Axecleft")}`;
+          mine[0].before(menu);
+          menu.addEventListener("click", (ev) => {
+            ev.preventDefault(); ev.stopPropagation();
+            showMenu(menu, buttonsOf(header).filter(isSuite));
+          });
+        }
+        for (const a of mine) a.style.display = "none";
+      } catch (e) { console.warn("AxecleftTools | header menu", e); }
+    };
+    // Some modules add their title-bar buttons after the window draws; group again a moment later.
+    const later = (app, html) => { group(app, html); setTimeout(() => group(app, html), 50); setTimeout(() => group(app, html), 400); };
+    for (const h of ["renderApplication", "renderApplicationV1", "renderDocumentSheet", "renderActorSheet", "renderItemSheet"]) Hooks.on(h, later);
+    api.groupHeaderButtons = (app) => group(app);
+    Hooks.on("closeApplication", () => close());
+  }
+
+  /*
+   * 9.81: the suite's compendiums in one folder. Each module's manifest puts its compendiums in folders of its own
+   * (Traps, Poisons and Diseases: five folders for seven compendiums), and some modules make world compendiums that land
+   * loose at the top of the Compendium sidebar (Axecleft's Curses, Custom Poisons & Diseases, A&M Creature Components).
+   * Here every one of them goes into "Axecleft's Tool Suite" → the module's folder → the compendium; a subfolder only
+   * where a module groups several compendiums (Trap Creation, SRD Gemstones). A module with a single compendium puts it
+   * straight in the suite's folder. The first time (and when the layout below changes) every suite compendium is placed;
+   * after that only the ones still loose or in a folder a module's manifest made. A compendium in a folder of the GM's own
+   * is never moved. Emptied folders the modules made are removed. Tool Suite settings → off: nothing is moved.
+   */
+  const SUITE_PACK_MODULES = ["traps-and-poisons", "axeclefts-armory", "axeclefts-curios", "axecleft-gemstones", "axeclefts-adventurers-minions",
+    "axeclefts-hoards", "axeclefts-voodoo", "axeclefts-printable-sheets", "axeclefts-mojo", "axeclefts-tool-suite"];
+  /** World compendiums the modules make → the module they belong with. */
+  const SUITE_WORLD_PACKS = { "world.axecleft-curses": "axeclefts-curios", "world.axecleft-custom-poisons": "traps-and-poisons",
+    "world.aam-creature-components": "axeclefts-adventurers-minions" };
+  /** Subfolders kept: module → { folder name: [pack names] }. */
+  const SUITE_PACK_GROUPS = {
+    "traps-and-poisons": { [/*t*/"Trap Creation"]: ["common-trap-buffs", "trap-attacks", "trap-rolltables"] },
+    "axecleft-gemstones": { [/*t*/"SRD Gemstones"]: ["gems-10-gp", "gems-50-gp", "gems-100-gp", "gems-500-gp", "gems-1000-gp", "gems-5000-gp"] },
+  };
+  const FOLDER_FLAG = "axecleftFolder"; // flags.world.axecleftFolder: "root", "<module>", "<module>/<group>"
+  api.tidyCompendiumFolders = async ({ full = false } = {}) => {
+    if (!game.user?.isGM || !welcomeGet(PACK_FOLDERS)) return;
+    const Folder = CONFIG.Folder?.documentClass ?? globalThis.Folder;
+    const moduleOf = (pack) => {
+      const c = pack.collection ?? pack.metadata?.id;
+      if (SUITE_WORLD_PACKS[c]) return game.modules.get(SUITE_WORLD_PACKS[c])?.active ? SUITE_WORLD_PACKS[c] : null;
+      const id = pack.metadata?.packageName ?? pack.metadata?.package;
+      return pack.metadata?.packageType === "module" && SUITE_PACK_MODULES.includes(id) ? id : null;
+    };
+    const ours = [...game.packs].map((p) => [p, moduleOf(p)]).filter(([, m]) => m);
+    if (!ours.length) return;
+    const tag = (f) => f?.flags?.world?.[FOLDER_FLAG];
+    // the folders the modules' manifests made (by name, at any depth), and A&M's old "Adventurers and Minions" folder
+    const madeNames = new Set();
+    const walk = (fs) => { for (const f of fs ?? []) { if (f?.name) madeNames.add(f.name); walk(f.folders); } };
+    for (const id of SUITE_PACK_MODULES) walk(game.modules.get(id)?.packFolders);
+    const isMade = (f) => !!f && f.type === "Compendium" && !tag(f)
+      && (madeNames.has(f.name) || !!f.flags?.["axeclefts-adventurers-minions"]?.home);
+    const inTree = (f) => { for (let x = f; x; x = x.folder) if (tag(x)) return true; return false; };
+    const tops = [];
+    for (let f of ours.map(([p]) => p.folder).filter(Boolean)) { while (f?.folder) f = f.folder; if (isMade(f)) tops.push(f); }
+    const isOld = (f) => { for (let x = f; x; x = x.folder) if (isMade(x) || tops.includes(x)) return true; return false; };
+    // loose, in a module-made folder, or (full pass) already in the suite's folder; never one in a folder of the GM's own
+    const toMove = ours.filter(([p]) => !p.folder || (inTree(p.folder) ? full : isOld(p.folder)));
+    if (!toMove.length) return;
+
+    const byTag = new Map(game.folders.filter((f) => f.type === "Compendium" && tag(f)).map((f) => [tag(f), f]));
+    const folderFor = async (key, name, parent, color) => {
+      let f = byTag.get(key);
+      if (!f) {
+        f = await Folder.create({ name, type: "Compendium", color, folder: parent?.id ?? null, sorting: "a", flags: { world: { [FOLDER_FLAG]: key } } });
+        byTag.set(key, f);
+      }
+      return f;
+    };
+    const counts = {};
+    for (const [, m] of ours) counts[m] = (counts[m] ?? 0) + 1;
+    const root = await folderFor("root", t("Axecleft's Tool Suite"), null, "#6b2d0f");
+    const moved = [];
+    for (const [pack, m] of toMove) {
+      try {
+        let target = root;
+        if (counts[m] > 1) {
+          target = await folderFor(m, game.modules.get(m)?.title ?? m, root);
+          const name = pack.metadata?.name;
+          const group = Object.entries(SUITE_PACK_GROUPS[m] ?? {}).find(([, names]) => names.includes(name));
+          const members = group ? ours.filter(([p, mm]) => mm === m && group[1].includes(p.metadata?.name)).length : 0;
+          if (group && members > 1) target = await folderFor(`${m}/${group[0]}`, t(group[0], null, m), target);
+        }
+        if (pack.folder?.id === target.id) continue;
+        if (typeof pack.setFolder === "function") await pack.setFolder(target);
+        else await pack.configure({ folder: target.id });
+        moved.push(pack);
+      } catch (e) { console.warn(`AxecleftTools | compendium folder for ${pack.collection}`, e); }
+    }
+    // remove the modules' folders left empty (deepest first)
+    const packsIn = (f) => game.packs.some((p) => p.folder?.id === f.id);
+    const kidsOf = (f) => game.folders.filter((x) => x.type === "Compendium" && x.folder?.id === f.id);
+    const sweep = async (f) => {
+      for (const k of kidsOf(f)) await sweep(k);
+      if ((isMade(f) || tops.includes(f)) && !packsIn(f) && !kidsOf(f).length) await f.delete().catch(() => {});
+    };
+    for (const f of new Set(tops)) await sweep(f);
+    if (full) await welcomeSet(PACK_LAYOUT, PACK_LAYOUT_VERSION);
+    if (moved.length) {
+      ui.compendium?.render?.();
+      console.log(`AxecleftTools | ${moved.length} compendium(s) moved into the "Axecleft's Tool Suite" folder`);
+    }
+  };
+  // once per Foundry start, whichever copy loads first; it calls the newest API (after the modules' own ready hooks)
+  if (!globalThis.__axecleftPackFolders) {
+    globalThis.__axecleftPackFolders = true;
+    Hooks.once("ready", () => setTimeout(() => {
+      const A = globalThis.AxecleftTools;
+      if (!A?.tidyCompendiumFolders) return;
+      const full = Number(welcomeGet(PACK_LAYOUT, 0)) < PACK_LAYOUT_VERSION;
+      A.tidyCompendiumFolders({ full }).catch((e) => console.warn("AxecleftTools | compendium folders", e));
+    }, 2500));
+  }
   // The welcome window when Foundry starts (once, whichever version loads first; it calls the newest API)
   if (!globalThis.__axecleftWelcome) {
     globalThis.__axecleftWelcome = true;
@@ -1268,8 +1993,8 @@ const AXECLEFT_TOOLS_VERSION = 9.75; // 9.75: no "InteractionLayer" deprecation 
    * A step's text. A list of texts (9.73) is translated part by part and joined as sentences: each starts with a capital
    * and ends with a full stop, so a window's own label or hint ("made together: one check, …") can be reused as it is.
    */
-  const stepText = (c) => (!Array.isArray(c) ? t(c) : c.map((p) => {
-    let s = String(t(p) ?? "").trim();
+  const stepText = (c, ns) => (!Array.isArray(c) ? t(c, null, ns) : c.map((p) => {
+    let s = String(t(p, null, ns) ?? "").trim();
     if (!s) return "";
     s = s.charAt(0).toLocaleUpperCase() + s.slice(1);
     return /[.!?:…]$/.test(s) ? s : `${s}.`;
@@ -1282,12 +2007,12 @@ const AXECLEFT_TOOLS_VERSION = 9.75; // 9.75: no "InteractionLayer" deprecation 
     const key = `${ns}.${def.id}`;
     if (game.tours.has(key)) return true;
     const steps = (def.steps ?? []).map((s) => ({
-      id: s.id, title: t(s.title), content: stepText(s.content), restricted: !!s.gm,
+      id: s.id, title: t(s.title, null, ns), content: stepText(s.content, ns), restricted: !!s.gm,
       ...(stepSelector(def, s) ? { selector: stepSelector(def, s) } : {}),
       ...(s.direction ? { tooltipDirection: s.direction } : {}),
     }));
     const tour = new AxecleftTour({
-      namespace: ns, id: def.id, title: t(def.title), description: def.description ? t(def.description) : "", display: true,
+      namespace: ns, id: def.id, title: t(def.title, null, ns), description: def.description ? t(def.description, null, ns) : "", display: true,
       restricted: def.gm !== false, canBeResumed: false, steps,
       suggestedNextTours: (def.next ?? []).map((k) => (typeof k === "function" ? k() : k)).filter(Boolean),
     });

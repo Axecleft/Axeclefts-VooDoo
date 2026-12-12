@@ -18,7 +18,7 @@ import { registerTours } from "./voodoo-tours.js";
 const MOD = "axeclefts-voodoo";
 const A = () => globalThis.AxecleftTools;
 const fmt = (s, d) => (d ? String(s).replace(/\{(\w+)\}/g, (m, k) => (d[k] ?? m)) : String(s));
-const t = (s, d) => A()?.t?.(s, d) ?? fmt(s, d);
+const t = (s, d) => A()?.t?.(s, d, import.meta.url) ?? fmt(s, d);
 const esc = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const H = (s, d) => esc(t(s, d));
 const Dlg = () => A()?.DialogV2 ?? foundry.applications?.api?.DialogV2;
