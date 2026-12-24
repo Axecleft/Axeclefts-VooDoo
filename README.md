@@ -34,6 +34,7 @@ The GM gives each player a **mobile account**. Logging in with it from a phone's
 - **Keep the screen on:** the phone button at the top right (beside the ☰ menu), lit while it's on. Browsers only allow it when Foundry is opened over `https://`.
 - **Lost connection:** the window shows *Reconnecting…* and reloads once the server answers again, including after the phone was asleep.
 - Add the page to the phone's home screen to open it like an app.
+- **Something not working?** The gear button → **Send a report to the GM** whispers the GM what the phone sees (account, character and permission, map, browser, recent errors). If the VooDoo window doesn't open at all, a banner at the top offers **Reload** and the same report.
 
 ## Status
 Development version (steps 1 and 2 of DESIGN.md): mobile accounts and sync, and the phone window with every Character tab, Chat and Combat.
@@ -48,6 +49,9 @@ On a GM's mobile account the window runs creatures and NPCs:
 - **Roll mode** (the gear button, any phone): who sees the phone's rolls, Foundry's own roll mode for that device.
 
 ## Changelog
+### 1.14.4.10
+- **Send a report to the GM.** When something doesn't work on a phone, the GM can't see what the phone sees. The phone's Settings (the gear button) now has **Send a report to the GM**: it whispers the GM a chat card with the account and its main account, the assigned character and the mobile account's permission on it (flagged when it doesn't match the main account's), whether D35E's sheet data could be read, the map setting, whether the VooDoo window opened, the phone's browser and screen, the Foundry, D35E and module versions, and the last errors the page logged. Prompted by a report from Seph.
+- **When the phone window doesn't open**, the phone was left on Foundry's desktop screen with no way to tell why. A banner now says so, with **Reload** and **Send a report to the GM**. VooDoo also logs it when switching the map setting on the phone fails (it used to fail silently and never reload).
 ### 1.14.4.8
 - Ships Axecleft's Tools 9.75: no more `InteractionLayer` deprecation warning at Foundry startup. Reported by Gilgalad.
 ### 1.14.4.7

@@ -48,8 +48,8 @@ const RICH = /<(?!\/?(p|br|div|span)\b)[a-z]/i; // formatting beyond plain parag
 const isHoard = (a) => !!a?.flags?.["axeclefts-hoards"]?.hoard;
 
 export class VooDooWindow {
-  constructor({ MOD, t, H, esc, map = false, setMap = null }) {
-    Object.assign(this, { MOD, t, H, esc, mapOn: !!map, setMap });
+  constructor({ MOD, t, H, esc, map = false, setMap = null, report = null }) {
+    Object.assign(this, { MOD, t, H, esc, mapOn: !!map, setMap, report });
     this.views = this.mapOn ? [...VIEWS, MAP_VIEW] : VIEWS;
     this.view = this.recall("view", "character");
     if (!this.views.some(([k]) => k === this.view)) this.view = "character";
@@ -253,6 +253,7 @@ export class VooDooWindow {
         case "hot-page": this.hotPage = Math.min(5, Math.max(1, (this.hotPage ?? 1) + Number(b.dataset.dir))); return this.openMenu("hotbar");
         case "map-toggle": return this.toggleMap();
         case "tour": this.closeSheet(true); return this.act(() => startPhoneTour());
+        case "report": return this.sendReport();
       }
     });
     // Swipe the Character content left or right to move between tabs
@@ -842,8 +843,16 @@ export class VooDooWindow {
     this.openSheet(`<div class="axs-sheet-head"><span>${this.H("Settings")}</span><button type="button" class="axs-icon" data-action="close-sheet" title="${this.H("Close")}"><i class="fas fa-xmark"></i></button></div>
       <div class="axs-row"><div class="axs-row-main"><div class="axs-row-text"><span class="axs-row-name">${this.H("Map")}</span><span class="axs-row-sub">${this.H("A Map view to target tokens and place spell areas. It uses more battery and memory; the page reloads to switch it.")}</span></div></div>${this.toggle(on, "map-toggle", "", this.t("Map"))}</div>
       ${this.rollModeRow()}
-      ${game.tours?.get?.(`${this.MOD}.phone`) ? `<button type="button" class="axs-wide" data-action="tour"><i class="fas fa-person-hiking"></i> ${this.H("Take a tour of this window")}</button>` : ""}`);
+      ${game.tours?.get?.(`${this.MOD}.phone`) ? `<button type="button" class="axs-wide" data-action="tour"><i class="fas fa-person-hiking"></i> ${this.H("Take a tour of this window")}</button>` : ""}
+      ${this.report ? `<button type="button" class="axs-wide" data-action="report"><i class="fas fa-stethoscope"></i> ${this.H("Send a report to the GM")}</button><p class="axs-hint">${this.H("Something not working? This whispers the GM what this phone sees: your account, your character and permission on it, the map, the browser and recent errors.")}</p>` : ""}`);
     this.el.querySelector('.axs-sheet select[name="roll-mode"]')?.addEventListener("change", (ev) => this.act(async () => { await game.settings.set("core", "rollMode", ev.currentTarget.value); this.toast(this.t("Roll mode changed.")); }));
+  }
+  /** Whisper the GM this phone's report (voodoo-report.js). */
+  async sendReport() {
+    if (typeof this.report !== "function") return;
+    this.closeSheet();
+    this.toast(this.t("Gathering the report…"));
+    await this.act(async () => { await this.report(); this.toast(this.t("Report sent to the GM.")); });
   }
   /** Who sees this phone's rolls (Foundry's own roll mode, for this device). */
   rollModeRow() {

@@ -10,10 +10,14 @@
  * Links (user flags): main user  flags.axeclefts-voodoo.mobile = mobile user id
  *                     mobile user flags.axeclefts-voodoo.main   = main user id
  *
- * API: game.modules.get("axeclefts-voodoo").api = { isMobile, mobileOf, mainOf, createMobile, syncAll, openAccounts, hasMap, setMap, canPick, pickPoint, showView }
+ * API: game.modules.get("axeclefts-voodoo").api = { isMobile, mobileOf, mainOf, createMobile, syncAll, openAccounts, hasMap, setMap, canPick, pickPoint, showView, report }
+ *
+ * Report (voodoo-report.js): the phone whispers the GM what it knows (account, permission, map, browser, errors), from
+ * its Settings or from a banner shown when the VooDoo window doesn't open.
  */
 import { VooDooWindow } from "./voodoo-window.js";
 import { registerTours } from "./voodoo-tours.js";
+import { watchErrors, sendReport, showFallbackBanner } from "./voodoo-report.js";
 
 const MOD = "axeclefts-voodoo";
 const A = () => globalThis.AxecleftTools;
@@ -255,7 +259,7 @@ function watchLowRes() {
   globalThis.__axsLowResObserver = obs;
 }
 // Watch from the start for a mobile account (the user is known at setup), before Foundry's first check
-Hooks.once("setup", () => { if (mobileNow()) watchLowRes(); });
+Hooks.once("setup", () => { if (mobileNow()) { watchErrors(); watchLowRes(); } });
 
 /** Is Foundry's per-browser "disable game canvas" option there to use? */
 const hasNoCanvas = () => { try { return game.settings.settings.has("core.noCanvas"); } catch (e) { return false; } };
@@ -284,18 +288,18 @@ Hooks.once("setup", () => {
   if (isMobile(game.user)) {
     if (hasMap(game.user)) {
       // A mobile account with the map: the map on (if VooDoo had switched it off), behind the VooDoo window
-      if (off) { store.set(CANVAS_MARK, null); game.settings.set("core", "noCanvas", false).then(() => window.location.reload()); }
+      if (off) { store.set(CANVAS_MARK, null); game.settings.set("core", "noCanvas", false).then(() => window.location.reload()).catch((err) => console.error(`${MOD} | switching the map setting`, err)); }
       return;
     }
     // A mobile account: switch the map off on this browser (once), then start again without it
     if (!off) {
       store.set(CANVAS_MARK, "1");
-      game.settings.set("core", "noCanvas", true).then(() => window.location.reload());
+      game.settings.set("core", "noCanvas", true).then(() => window.location.reload()).catch((err) => console.error(`${MOD} | switching the map setting`, err));
     }
   } else if (off && store.get(CANVAS_MARK) === "1") {
     // A normal account on a browser VooDoo switched the map off on: switch it back on
     store.set(CANVAS_MARK, null);
-    game.settings.set("core", "noCanvas", false).then(() => window.location.reload());
+    game.settings.set("core", "noCanvas", false).then(() => window.location.reload()).catch((err) => console.error(`${MOD} | switching the map setting`, err));
   }
 });
 
@@ -304,11 +308,21 @@ Hooks.once("ready", async () => {
   if (mod) mod.api = API;
   if (isMobile(game.user)) {
     const map = hasMap(game.user);
-    if (hasNoCanvas() && !map && !game.settings.get("core", "noCanvas")) return; // reloading without the map
-    if (hasNoCanvas() && map && game.settings.get("core", "noCanvas")) return; // reloading with the map
+    // Waiting for the page to reload with the map switched off (or on). If it hasn't reloaded after a while, the phone is
+    // stuck on Foundry's desktop screen: a banner offers Reload and the report to the GM.
+    const waiting = (state) => { setTimeout(() => showFallbackBanner(reportCtx(state)), 8000); };
+    if (hasNoCanvas() && !map && !game.settings.get("core", "noCanvas")) return waiting(t("It was waiting for the page to reload without the map.")); // reloading without the map
+    if (hasNoCanvas() && map && game.settings.get("core", "noCanvas")) return waiting(t("It was waiting for the page to reload with the map.")); // reloading with the map
     if (map) document.body.classList.add("ax-voodoo-map");
-    const win = new VooDooWindow({ MOD, t, H, esc, map, setMap: (on) => setMap(game.user, on) });
-    win.mount();
+    let win;
+    try {
+      win = new VooDooWindow({ MOD, t, H, esc, map, setMap: (on) => setMap(game.user, on), report: () => sendReport(reportCtx()) });
+      win.mount();
+    } catch (err) {
+      console.error(`${MOD} | opening the phone window`, err);
+      showFallbackBanner(reportCtx(t("Error: {error}", { error: err.message })));
+      return;
+    }
     theWindow = win;
     try { registerTours({ openAccounts, mobile: true, win: () => win }); } catch (err) { console.warn(`${MOD} | tours`, err); }
     watchLowRes();
@@ -361,4 +375,7 @@ const canPick = () => !!(theWindow?.map && globalThis.canvas?.ready && canvas.sc
 const pickPoint = (opts) => (canPick() ? theWindow.map.pickPoint(opts) : Promise.resolve(null));
 /** For other modules: switch the phone to one of its views ("character", "party", "chat", "combat", "map"). False when not on a VooDoo phone. */
 const showView = (view) => { if (!theWindow?.views?.some?.(([v]) => v === view)) return false; theWindow.show(view); return true; };
-const API = { isMobile, mobileOf, mainOf, createMobile, syncAll, openAccounts, hasMap, setMap, canPick, pickPoint, showView };
+/** What the report needs; state says why the VooDoo window isn't open, when it isn't. */
+const reportCtx = (state = null) => ({ MOD, t, isMobile, mainOf, hasMap, win: theWindow, state });
+const report = () => sendReport(reportCtx());
+const API = { isMobile, mobileOf, mainOf, createMobile, syncAll, openAccounts, hasMap, setMap, canPick, pickPoint, showView, report };
